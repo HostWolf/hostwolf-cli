@@ -56,7 +56,7 @@ shutil.rmtree(OUT, ignore_errors=True)
 readme_npm = open(f"{HERE}/README.npm.md").read()
 readme_pypi = open(f"{HERE}/README.pypi.md").read()
 launcher = open(f"{HERE}/npm-launcher.js").read()
-common = {"license": "MIT", "homepage": "https://hostwolf.net/developers/cli",
+common = {"license": "MIT", "homepage": "https://app.hostwolf.net/developers/cli",
           "repository": {"type": "git", "url": "git+https://github.com/HostWolf/hostwolf-cli.git"},
           "bugs": {"url": "https://github.com/HostWolf/hostwolf-cli/issues", "email": "support@hostwolf.net"},
           "author": "Kewlify LLC <support@hostwolf.net>", "publishConfig": {"access": "public"}}
@@ -117,7 +117,7 @@ if __name__ == "__main__":
                    "License :: OSI Approved :: MIT License",
                    "Operating System :: MacOS", "Operating System :: Microsoft :: Windows", "Operating System :: POSIX :: Linux",
                    "Programming Language :: Python :: 3"]
-    urls = {"Homepage": "https://hostwolf.net", "Documentation": "https://hostwolf.net/developers/cli",
+    urls = {"Homepage": "https://hostwolf.net", "Documentation": "https://app.hostwolf.net/developers/cli",
             "Repository": "https://github.com/HostWolf/hostwolf-cli", "Issues": "https://github.com/HostWolf/hostwolf-cli/issues",
             "Changelog": "https://github.com/HostWolf/hostwolf-cli/blob/main/CHANGELOG.md",
             "Releases": "https://github.com/HostWolf/hostwolf-cli/releases", "npm": "https://www.npmjs.com/package/@hostwolf/cli"}

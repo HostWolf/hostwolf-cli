@@ -137,7 +137,7 @@ Without --yes the command asks on a terminal; without a terminal (or with
 	}
 }
 
-// resolveTeamSSHKey finds a saved key by id or by name (exact first, then ignoring case).
+// resolveTeamSSHKey finds a saved key by id or by name (exact first, then ignoring case). A name two keys share is refused.
 func resolveTeamSSHKey(cl *Client, ref string) (any, error) {
 	ref = strings.TrimSpace(ref)
 	d, err := cl.Get("/hostwolf/ssh-keys", nil)
@@ -150,10 +150,21 @@ func resolveTeamSSHKey(cl *Client, ref string) (any, error) {
 		func(k any) bool { return strings.EqualFold(str(k, "name"), ref) },
 		func(k any) bool { return str(k, "id") == ref && isNumber(ref) },
 	} {
+		var hits []any
 		for _, k := range keys {
 			if pass(k) {
-				return k, nil
+				hits = append(hits, k)
 			}
+		}
+		if len(hits) == 1 {
+			return hits[0], nil
+		}
+		if len(hits) > 1 {
+			var found []string
+			for _, k := range hits {
+				found = append(found, fmt.Sprintf("%s (id %s)", str(k, "name"), str(k, "id")))
+			}
+			return nil, &ExitError{Code: exitUsage, Msg: fmt.Sprintf("Error: %d saved SSH keys match %q: %s. Use the id.", len(hits), ref, strings.Join(found, ", "))}
 		}
 	}
 	var names []string

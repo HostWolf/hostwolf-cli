@@ -32,7 +32,7 @@ func flagPassed(c *Ctx, name string) bool {
 func purchaseError(err error) error {
 	var ae *APIError
 	if errors.As(err, &ae) && (ae.Status == 402 || apiCode(ae) == "insufficient_credit") {
-		return &ExitError{Code: exitError, Msg: "Error: account credit does not cover this order" + neededText(ae) + ". Add credit in the console, or pay on the payment page, then retry with the same --idempotency-key."}
+		return &ExitError{Code: exitError, Msg: "Error: account credit does not cover this order" + neededText(ae) + ". Add credit in the console, or pay on the payment page, then run the command again" + keyHint(ae) + "."}
 	}
 	return orderError(err)
 }
@@ -119,7 +119,7 @@ Nothing is ordered without --yes.`,
 				} else {
 					extra := ""
 					if purpose == "storage" {
-						extra = fmt.Sprintf(" with a %d GB volume", volume)
+						extra = fmt.Sprintf(" for the server; the %d GB volume is billed on top of that price (see https://app.hostwolf.net/pricing), and --max-price covers the server only", volume)
 					}
 					c.Printf("%s, size %s%s in %s: %s a month%s.\n", label, strings.ToUpper(size), hardwareParen(field(region, "hardware")), str(region, "city"), money(region, "monthly_price"), extra)
 					c.Printf("Nothing was ordered. Run the same command with --yes to order it.\n")
@@ -212,7 +212,7 @@ func appsServerUpdateCmd() *Command {
 A VPS has no app server record. Pass at least one flag.`,
 		Examples: []string{
 			"hostwolf apps servers update my-server --name web",
-			"hostwolf apps servers update my-server --deploy-timeout 600 --concurrent-builds 1 --queue-limit 10",
+			"hostwolf apps servers update my-server --description \"production web\"",
 		},
 		Flags: func(f *flagSet) {
 			f.String("name", "", "New name")
@@ -949,6 +949,8 @@ func planSize(p any) string {
 var webhookEventNames = map[string]bool{
 	"server.created": true, "server.ready": true, "server.failed": true, "server.deleted": true,
 	"server.abuse_report": true, "server.abuse_suspended": true, "server.abuse_released": true,
+	"server.resized": true, "server.resize_failed": true, "database.maintenance_scheduled": true, "database.storage_grown": true,
+	"price.notice": true, "price.notice_withdrawn": true, "price.applied": true,
 	"team.credit_low": true, "team.credit_stopped": true, "team.credit_restored": true, "team.credit_deletion_scheduled": true,
 	"slice.abuse_suspected": true, "slice.abuse_action": true, "slice.abuse_cleared": true, "team.abuse_review": true,
 }

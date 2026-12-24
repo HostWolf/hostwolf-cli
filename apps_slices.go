@@ -256,14 +256,42 @@ func resolveSliceObject(cl *Client, ref, listPath, prefix, noun string) (string,
 	if strings.HasPrefix(ref, prefix) {
 		return ref, nil
 	}
-	d, err := cl.Get(listPath, nil)
-	if err != nil {
-		return "", err
+	// Every page of every workspace: a slice outside "default" is found, and a name used twice is seen.
+	workspaces := []string{""}
+	if noun == "slice" {
+		if d, err := cl.Get("/hostwolf/slices/workspaces", nil); err == nil {
+			var names []string
+			for _, w := range list(d) {
+				names = append(names, str(w, "workspace"))
+			}
+			if len(names) > 0 {
+				workspaces = names
+			}
+		} else if !isNotFound(err) {
+			return "", err
+		}
 	}
 	var ids []string
-	for _, s := range list(d) {
-		if str(s, "name") == ref {
-			ids = append(ids, str(s, "id"))
+	for _, w := range workspaces {
+		q := url.Values{}
+		if w != "" {
+			q.Set("workspace", w)
+		}
+		for {
+			d, err := cl.Get(listPath, q)
+			if err != nil {
+				return "", err
+			}
+			for _, s := range list(d) {
+				if str(s, "name") == ref {
+					ids = append(ids, str(s, "id"))
+				}
+			}
+			next := str(d, "next_cursor")
+			if next == "" || next == q.Get("cursor") {
+				break
+			}
+			q.Set("cursor", next)
 		}
 	}
 	if len(ids) == 1 {
@@ -324,7 +352,7 @@ func sliceCreateCmd() *Command {
 		Long: `Starts a slice and bills it by the hour until you delete it. Without --confirm nothing is created and the
 price is shown. The first start can take a few minutes while a machine is made ready: the command waits
 (--wait seconds, 0 to return at once) and repeats the request safely with the same idempotency key.`,
-		Examples: []string{"hostwolf apps slices create --size small --image python312 --name build-box --confirm", "hostwolf apps slices create --size medium --image node22 --volume slv_abc:/data --expose 8080 --confirm"},
+		Examples: []string{"hostwolf apps slices create --size small --image python312 --name build-box --confirm", "hostwolf apps slices create --size medium --image node22 --volume slv_abc:/workspace/data --expose 8080 --confirm"},
 		Flags: func(f *flagSet) {
 			f.String("size", "", "Size: small, compact, medium, large or xlarge (or 0.5x512, 1x512, 1x1024, 2x2048, 2x4096); see 'slices sizes'")
 			f.String("image", "", "Image: a catalog name or the id of one of your own (see 'slices images')")

@@ -41,9 +41,9 @@ In CI skip `login` and set `HOSTWOLF_APPS_TOKEN` instead.
 
 ## Links
 
-- [CLI documentation](https://hostwolf.net/developers/cli)
+- [CLI documentation](https://app.hostwolf.net/developers/cli)
 - [TypeScript SDK](https://github.com/HostWolf/hostwolf-js) (`npm i @hostwolf/sdk`) and [MCP server](https://github.com/HostWolf/hostwolf-mcp) (`npx -y @hostwolf/mcp`)
-- [REST API reference](https://hostwolf.net/developers/api)
-- [Release notes](https://hostwolf.net/developers/changelog)
+- [REST API reference](https://app.hostwolf.net/developers/api)
+- [Release notes](https://app.hostwolf.net/developers/changelog)
 
 MIT licence. Copyright (c) 2026 Kewlify LLC.

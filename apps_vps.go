@@ -16,10 +16,11 @@ import (
 
 func appsVPSCmd() *Command {
 	return &Command{
-		Name: "vps", Short: "Order a VPS from account credit, then firewall, power, snapshots and backups",
+		Name: "vps", Short: "Order a VPS, then firewall, power, snapshots and backups",
 		Long: `Your VPS, named by uuid, name or hostname, like in 'hostwolf apps servers'.
 
-'create' orders a VPS and pays it from account credit, by the hour. 'firewall'
+'create' orders a VPS, billed per started hour, from creation until deletion
+(from account credit; a team without a credit account gets a payment page first). 'firewall'
 sets which connections are allowed. 'reboot', 'poweroff', 'poweron' and
 'rebuild' run on a VPS you already have, 'reset' hard-resets one that no longer
 answers. 'rdns' sets the names its addresses resolve to, 'keys' manages its SSH
@@ -877,8 +878,13 @@ func readUserData(path string) (string, error) {
 
 func appsVPSCreateCmd() *Command {
 	return &Command{
-		Name: "create", Aliases: []string{"order"}, Short: "Order a VPS and pay it from account credit", MaxArgs: 0,
-		Long: `Orders one or more VPS and pays them from account credit, by the hour. It
+		Name: "create", Aliases: []string{"order"}, Short: "Order a VPS (from account credit, or by card without a credit account)", MaxArgs: 0,
+		Long: `Orders one or more VPS, billed per started hour, from creation until deletion.
+A team that pays from credit needs a full month of the price in it: the VPS is
+created at once, or nothing is ordered. A team without a credit account (or with
+a suspended one) gets a payment page where card payments are available: the order
+is waiting for payment and nothing is created until it is paid (one VPS per
+order; an unpaid order expires after 24 hours). It
 shows the price first and orders only after you confirm: type yes at the
 prompt, or pass --yes (needed in scripts and with --json). Pass an operating system or a
 snapshot, and at least one SSH key: a public key file (--ssh-key-file) and/or a
@@ -911,6 +917,7 @@ installs the smaller agent.`,
 			f.Bool("minimal-agent", false, "Install the smaller agent")
 			f.String("placement-group", "", "any, 1 or 2. 1 and 2 are two independent infrastructure groups")
 			f.String("idempotency-key", "", "Reuse a key when retrying so one order is never placed twice")
+			f.Bool("open", false, "Open the payment page in your browser, when the order needs one")
 		},
 		Run: func(c *Ctx) error {
 			size := strings.ToLower(strings.TrimSpace(c.String("size")))
@@ -1017,6 +1024,14 @@ installs the smaller agent.`,
 			if err != nil {
 				return err
 			}
+			// A VPS made from a snapshot is created in the snapshot's city, whatever --region says: do not quote another one.
+			if snap != "" {
+				if s, err := resolveSnapshot(cl, snap); err == nil {
+					if from := str(s, "region"); from != "" && !strings.Contains(from, ":") && !strings.EqualFold(from, region) && !strings.EqualFold(str(s, "city"), region) {
+						return usagef("this snapshot is in %s, so the VPS is created there: run the command with --region %s", firstNonEmpty(str(s, "city"), from), from)
+					}
+				}
+			}
 			quote, err := pickRegion(list(field(regions, "regions")), region)
 			if err != nil {
 				return err
@@ -1026,7 +1041,7 @@ installs the smaller agent.`,
 			if !hok || !mok {
 				return errors.New("Price is unavailable; no order was placed.")
 			}
-			fmt.Fprintf(c.Env.Stderr, "%d VPS: $%.6f per hour and $%.2f per month each.\n", count, hourly, monthly)
+			fmt.Fprintf(c.Env.Stderr, "%d VPS: $%.6f per hour and $%.2f per month each. Billed per started hour, from creation until deletion.\n", count, hourly, monthly)
 			if err := askYes(c, "order the VPS at this price"); err != nil {
 				return err
 			}
@@ -1037,6 +1052,9 @@ installs the smaller agent.`,
 			if c.JSON {
 				return printJSON(c, r.Data)
 			}
+			if u := str(r.Data, "checkout_url"); u != "" {
+				return vpsAwaitsPayment(c, r.Data, u, region, size)
+			}
 			servers := list(field(r.Data, "servers"))
 			if len(servers) == 0 {
 				servers = list(r.Data)
@@ -1045,7 +1063,7 @@ installs the smaller agent.`,
 			if n == 0 {
 				n = count
 			}
-			c.Printf("Ordered %d VPS in %s, size %s, paid from account credit by the hour.\n", n, region, strings.ToUpper(size))
+			c.Printf("Ordered %d VPS in %s, size %s, billed per started hour, from creation until deletion, from account credit.\n", n, region, strings.ToUpper(size))
 			for _, s := range servers {
 				c.Printf("  %s  %s  %s\n", str(s, "uuid"), firstNonEmpty(str(s, "name"), "-"), firstNonEmpty(str(s, "status"), "creating"))
 			}
@@ -1055,6 +1073,18 @@ installs the smaller agent.`,
 			return nil
 		},
 	}
+}
+
+// vpsAwaitsPayment reports an order of a team without account credit: nothing is running until the payment page is paid.
+func vpsAwaitsPayment(c *Ctx, data any, link, region, size string) error {
+	c.Printf("Waiting for payment: your VPS order in %s, size %s, is saved but the server is not being created yet.\n", region, strings.ToUpper(size))
+	c.Printf("Pay here to start it (an unpaid order expires after 24 hours):\n")
+	openOrPrint(c, link)
+	if id := str(firstServer(list(field(data, "servers"))), "uuid"); id != "" {
+		c.Printf("Server %s: waiting for payment.\n", id)
+		c.Printf("Get the payment page again with: hostwolf apps servers checkout %s --yes\n", id)
+	}
+	return nil
 }
 
 func firstServer(servers []any) any {
@@ -1068,7 +1098,18 @@ func firstServer(servers []any) any {
 // capacity_check_unavailable) is asked again with the SAME key, so the error names the key (the CLI made it up when none was given).
 func retryKeyError(err error, key string) error {
 	var ae *APIError
-	if key == "" || !errors.As(err, &ae) || !ae.IsCapacityCheckUnavailable() {
+	if key == "" || !errors.As(err, &ae) {
+		return err
+	}
+	// No answer: the order may exist. Only the same key is safe to send again.
+	if ae.Code == "network_error" && ae.Status == 0 {
+		return &ExitError{Code: exitError, Msg: fmt.Sprintf("Error: %s If you run the command again, add --idempotency-key %s so nothing is bought twice.", ae.Message, key)}
+	}
+	if ae.Status == 402 {
+		ae.Body = withKey(ae.Body, key)
+		return ae
+	}
+	if !ae.IsCapacityCheckUnavailable() {
 		return err
 	}
 	wait := ae.RetryAfter
@@ -1086,6 +1127,23 @@ func neededText(ae *APIError) string {
 	return ""
 }
 
+// withKey keeps the order's Idempotency-Key with the API's answer, so the refusal can name it.
+func withKey(body any, key string) any {
+	m, _ := body.(map[string]any)
+	out := map[string]any{"cli_idempotency_key": key}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func keyHint(ae *APIError) string {
+	if k := str(ae.Body, "cli_idempotency_key"); k != "" {
+		return " with --idempotency-key " + k
+	}
+	return " with the same --idempotency-key"
+}
+
 func orderError(err error) error {
 	var ae *APIError
 	if !errors.As(err, &ae) {
@@ -1094,7 +1152,7 @@ func orderError(err error) error {
 	code := apiCode(ae)
 	switch {
 	case ae.Status == 402 || code == "insufficient_credit":
-		return &ExitError{Code: exitError, Msg: "Error: account credit does not cover this order" + neededText(ae) + ". Add credit in the console, then retry with the same --idempotency-key."}
+		return &ExitError{Code: exitError, Msg: "Error: account credit does not cover this order" + neededText(ae) + ". Add credit in the console, then run the command again" + keyHint(ae) + "."}
 	case code == "quota":
 		return &ExitError{Code: exitError, Msg: "Error: this team has reached its server limit."}
 	case code == "idempotency_conflict":

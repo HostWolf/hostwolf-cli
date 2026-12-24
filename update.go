@@ -180,6 +180,9 @@ func updateCmd() *Command {
 			if r, err := filepath.EvalSymlinks(exe); err == nil {
 				exe = r
 			}
+			if how := managedBy(exe); how != "" {
+				return &ExitError{Code: exitError, Msg: fmt.Sprintf("hostwolf %s is out. This copy was installed with a package manager; update it with: %s", l.Version, how)}
+			}
 			c.Info("Downloading hostwolf %s for %s…", l.Version, platformKey())
 			req, _ := http.NewRequest("GET", f.URL, nil)
 			req.Header.Set("User-Agent", userAgent)
@@ -223,6 +226,20 @@ func updateCmd() *Command {
 			return nil
 		},
 	}
+}
+
+// managedBy: the command that updates a copy installed by npm or pipx (replacing its binary would be undone, or break it).
+func managedBy(exe string) string {
+	p := filepath.ToSlash(exe)
+	switch {
+	case strings.Contains(p, "/node_modules/@hostwolf/"):
+		return "npm install -g @hostwolf/cli@latest"
+	case strings.Contains(p, "/pipx/venvs/"):
+		return "pipx upgrade hostwolf-cli"
+	case strings.Contains(p, "/site-packages/"):
+		return "pip install --upgrade hostwolf-cli"
+	}
+	return ""
 }
 
 func installHint(l *Latest) string {

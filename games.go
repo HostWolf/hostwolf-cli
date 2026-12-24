@@ -521,11 +521,18 @@ func gamesBackupsCmd() *Command {
 					if err != nil {
 						return err
 					}
-					d, err := cl.Get(gsrv(id)+"/backups", url.Values{"per_page": {"100"}})
-					if err != nil {
-						return err
+					// Every page: the panel returns the oldest first and at most 50 a page.
+					var items []any
+					for page := 1; page <= 50; page++ {
+						d, err := cl.Get(gsrv(id)+"/backups", url.Values{"page": {fmt.Sprint(page)}, "per_page": {"100"}})
+						if err != nil {
+							return err
+						}
+						items = append(items, list(unwrap(d))...)
+						if total, _ := num(d, "meta.pagination.total_pages"); float64(page) >= total {
+							break
+						}
 					}
-					items := list(unwrap(d))
 					if c.JSON {
 						return printJSON(c, items)
 					}

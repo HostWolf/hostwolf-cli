@@ -12,6 +12,6 @@ npm install -g @hostwolf/cli
 npx @hostwolf/cli version
 ```
 
-Then `hostwolf login` and `hostwolf apps list`. Documentation: <https://hostwolf.net/developers/cli>.
+Then `hostwolf login` and `hostwolf apps list`. Documentation: <https://app.hostwolf.net/developers/cli>.
 
 Published on [npm](https://www.npmjs.com/package/@hostwolf/cli). Also available on [PyPI](https://pypi.org/project/hostwolf-cli/) and as [GitHub Releases](https://github.com/HostWolf/hostwolf-cli/releases/latest) binaries. The package holds the same binaries as the GitHub release and has no install scripts. Source: <https://github.com/HostWolf/hostwolf-cli>. MIT licence.

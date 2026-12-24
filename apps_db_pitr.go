@@ -91,7 +91,10 @@ was if the restore fails: add --confirm. The answer names the operation; the dat
 			if inPlace {
 				if !c.Bool("confirm") {
 					if c.JSON {
-						return printJSON(c, map[string]any{"changed": false, "confirm_required": true, "target": "in_place", "target_time": at})
+						if err := printJSON(c, map[string]any{"changed": false, "confirm_required": true, "target": "in_place", "target_time": at}); err != nil {
+							return err
+						}
+						return &ExitError{Code: exitConfirm, Msg: "Nothing was changed. Run the same command with --confirm to go ahead."}
 					}
 					return &ExitError{Code: exitConfirm, Msg: fmt.Sprintf("Not done: this replaces the data of %s with its state at %s. A safety copy is taken first and the data stays as it was if the restore fails.\nRun the same command again with --confirm to go ahead.", name, at)}
 				}

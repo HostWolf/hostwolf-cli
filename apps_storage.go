@@ -80,6 +80,7 @@ func storageCommand(group, action string) *Command {
 				f.Int("size-gb", 0, "Small size in GB, 1 to 1000")
 				confirmFlag(f, "Create the Small or Big bucket at the shown price")
 			} else {
+				confirmFlag(f, "Raise what a Small bucket is billed for")
 				f.Bool("clear-cors", false, "Remove all CORS rules")
 			}
 		}
@@ -232,6 +233,16 @@ func runStorage(c *Ctx, group, action string) error {
 			path += "/" + pe(id)
 			if action == "update" {
 				method = "PATCH"
+				// A larger quota on a Small bucket is a larger bill, as with 'buckets size'.
+				if c.IsSet("quota-gb") && !c.Bool("confirm") {
+					d, err := cl.Get(path, nil)
+					if err != nil {
+						return err
+					}
+					if old, _ := num(d, "quota_gb"); str(d, "tier") == "small" && float64(c.Int("quota-gb")) > old {
+						return needConfirm(c, fmt.Sprintf("raise the size this Small bucket is billed for to %d GB", c.Int("quota-gb")))
+					}
+				}
 			}
 			if action == "delete" {
 				method = "DELETE"

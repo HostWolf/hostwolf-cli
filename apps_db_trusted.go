@@ -25,7 +25,7 @@ this was set. 'hostwolf apps databases trusted-sources' alone shows the list.`,
 			"hostwolf apps databases trusted-sources get shop-db",
 			"hostwolf apps databases trusted-sources set shop-db --source 203.0.113.7 --source 198.51.100.0/24",
 			"hostwolf apps databases trusted-sources set shop-db --source 203.0.113.7 --allow-team-servers",
-			"hostwolf apps databases trusted-sources clear shop-db",
+			"hostwolf apps databases trusted-sources clear shop-db --confirm",
 		},
 		Sub: []*Command{dbTrustedSourcesGetCmd(), dbTrustedSourcesSetCmd(), dbTrustedSourcesClearCmd()},
 	}
@@ -129,7 +129,8 @@ func dbTrustedSourcesClearCmd() *Command {
 		Name: "clear", Short: "Remove the trusted sources so every address may connect again", Args: "<database>", MinArgs: 1, MaxArgs: 1,
 		Long: `Sends an empty list without team servers: the database is open again and every address may connect (as for
 every database before trusted sources were set). The password stays the only gate.`,
-		Examples: []string{"hostwolf apps databases trusted-sources clear shop-db"},
+		Examples: []string{"hostwolf apps databases trusted-sources clear shop-db --confirm"},
+		Flags:    func(f *flagSet) { confirmFlag(f, "Open the database to every address") },
 		Run: func(c *Ctx) error {
 			cl, err := c.apps()
 			if err != nil {
@@ -137,6 +138,9 @@ every database before trusted sources were set). The password stays the only gat
 			}
 			db, err := resolveDB(cl, c.Arg(0))
 			if err != nil {
+				return err
+			}
+			if err := needConfirm(c, "let every address connect to "+firstNonEmpty(str(db, "name"), str(db, "uuid"))+" (only the password then protects it)"); err != nil {
 				return err
 			}
 			body := map[string]any{"sources": []string{}, "allow_team_servers": false}

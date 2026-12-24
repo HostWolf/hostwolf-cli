@@ -286,6 +286,7 @@ func sliceFollowPages(c *Ctx, path string, extra url.Values) error {
 	}
 	since := c.String("since")
 	follow := c.Bool("follow")
+	shown := 0 // bytes printed so far; one answer holds only about 1 MiB
 	for {
 		q := url.Values{}
 		for k, v := range extra {
@@ -313,15 +314,22 @@ func sliceFollowPages(c *Ctx, path string, extra url.Values) error {
 					w = c.Env.Stderr
 				}
 				_, _ = w.Write(b)
+				shown += len(b)
 			}
 		}
 		next := str(r.Data, "next_seq")
+		// eof stays false while the slice runs: without --follow, a page with nothing in it ends the read.
+		more := len(list(field(r.Data, "entries"))) > 0 && next != "" && next != since
+		if !follow && !c.JSON && !boolean(r.Data, "eof") && more && shown < sliceLogsMax {
+			since = next
+			continue
+		}
 		if !follow || boolean(r.Data, "eof") {
 			if boolean(r.Data, "truncated") && !c.JSON {
 				c.Info("Older output was cut at the log size limit.")
 			}
-			if !follow && next != "" && !boolean(r.Data, "eof") && !c.JSON {
-				c.Info("More may follow: repeat with --since %s (or use --follow)", next)
+			if !follow && !boolean(r.Data, "eof") && more {
+				fmt.Fprintf(c.Env.Stderr, "More may follow: repeat with --since %s (or use --follow)\n", next)
 			}
 			return nil
 		}
@@ -332,9 +340,12 @@ func sliceFollowPages(c *Ctx, path string, extra url.Values) error {
 	}
 }
 
+// sliceLogsMax is where `slices logs` without --follow stops reading further pages.
+const sliceLogsMax = 8 << 20
+
 func sliceLogsCmd() *Command {
 	return &Command{Name: "logs", Short: "Show a slice's logs", Args: "<slice>", MinArgs: 1, MaxArgs: 1,
-		Long: "Prints the log in structured pages (stderr goes to standard error). --follow keeps reading new entries until the slice's log ends; --since continues after a sequence number; --text prints the whole log as plain text.",
+		Long: "Prints log entries (stderr goes to standard error), reading further pages up to about 8 MiB; --json gives one page. --follow keeps reading new entries until the slice's log ends; --since continues after a sequence number; --text prints the whole log as plain text.",
 		Flags: func(f *flagSet) {
 			f.String("since", "", "Only entries after this sequence number")
 			f.Bool("follow", false, "Keep reading new entries until the log ends")

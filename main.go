@@ -7,7 +7,7 @@ import (
 )
 
 // version is set at release time with -ldflags "-X main.version=x.y.z".
-var version = "0.1.58"
+var version = "0.2.0"
 
 func rootCmd() *Command {
 	return &Command{
@@ -16,7 +16,7 @@ func rootCmd() *Command {
 		Long: `Sign in once with 'hostwolf login', then use 'hostwolf apps …' for app servers,
 apps, databases and volumes, and 'hostwolf games …' for game servers.
 
-'hostwolf apps vps create' orders a VPS and pays it from account credit.
+'hostwolf apps vps create' orders a VPS (from account credit, or with a payment page).
 'hostwolf apps servers create' prints a checkout link for any other new server.
 Changes that raise a bill or delete data show what they would do and need --confirm.
 

@@ -339,8 +339,18 @@ func whoamiCmd() *Command {
 				}
 				rows = append(rows, r)
 			}
+			// A saved token that is refused is a failure, so a script can tell.
+			var failed error
+			for _, r := range rows {
+				if r.Error != "" {
+					failed = &ExitError{Code: exitAuth, Msg: "A saved token was not accepted; see above."}
+				}
+			}
 			if c.JSON {
-				return printJSON(c, rows)
+				if err := printJSON(c, rows); err != nil {
+					return err
+				}
+				return failed
 			}
 			for _, r := range rows {
 				p := productByName(r.Product)
@@ -353,7 +363,7 @@ func whoamiCmd() *Command {
 					c.Printf("%-15s not signed in (hostwolf login %s)\n", p.Name+":", p.Key)
 				}
 			}
-			return nil
+			return failed
 		},
 	}
 }

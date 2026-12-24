@@ -276,6 +276,7 @@ Without --confirm this only prints the quote.`,
 				Flags: func(f *flagSet) {
 					confirmFlag(f, "Start the upgrade")
 					f.Bool("wait", false, "Wait until the upgrade is done")
+					f.Bool("paused", false, "Accept a paused upgrade (writes stop during the copy) when the quote says it is needed")
 					f.String("idempotency-key", "", "Reuse a key when retrying so the upgrade is queued once")
 				},
 				Run: func(c *Ctx) error {
@@ -293,7 +294,10 @@ Without --confirm this only prints the quote.`,
 					}
 					if !c.Bool("confirm") {
 						if c.JSON {
-							return printJSON(c, quote)
+							if err := printJSON(c, quote); err != nil {
+								return err
+							}
+							return &ExitError{Code: exitConfirm, Msg: "Nothing was changed. Run the same command with --confirm to go ahead."}
 						}
 						c.Printf("Upgrade %s from Postgres %s to %s: free, %s with no writes (bigger databases and smaller sizes take longer).\n", str(x, "uuid"), str(quote, "from"), str(quote, "to"), downtimeText(quote))
 						if m, ok := quote.(map[string]any); ok && m["enough_space"] == false {
@@ -303,8 +307,16 @@ Without --confirm this only prints the quote.`,
 					if err := needConfirm(c, fmt.Sprintf("upgrade the database %s to Postgres 17 (it stops accepting writes for %s)", str(x, "uuid"), downtimeText(quote))); err != nil {
 						return err
 					}
+					needPaused := field(quote, "paused_confirmation_required") == true
+					if needPaused && !c.Bool("paused") {
+						return &ExitError{Code: exitConfirm, Msg: "Not done: this upgrade stops writes while the data is copied.\nRun the same command again with --confirm --paused to accept that."}
+					}
+					body := map[string]any{"to": "17", "confirm": true}
+					if needPaused {
+						body["execution_mode"] = "paused"
+					}
 					key := firstNonEmpty(c.String("idempotency-key"), newUUID())
-					r, err := cl.Do(Req{Method: "POST", Path: "/managed-databases/" + pe(str(x, "uuid")) + "/upgrade", Body: map[string]any{"to": "17", "confirm": true}, Headers: map[string]string{"Idempotency-Key": key}, Idempotent: true})
+					r, err := cl.Do(Req{Method: "POST", Path: "/managed-databases/" + pe(str(x, "uuid")) + "/upgrade", Body: body, Headers: map[string]string{"Idempotency-Key": key}, Idempotent: true})
 					if err != nil {
 						return err
 					}
@@ -853,7 +865,7 @@ func appsVolumesCmd() *Command {
 				Name: "backups", Short: "List a volume's backups, or turn them on/off with --on/--off", Args: "<volume>", MinArgs: 1, MaxArgs: 1,
 				Flags: func(f *flagSet) {
 					f.Bool("on", false, "Turn nightly backups on (billed per GB stored; needs --confirm)")
-					f.Bool("off", false, "Turn backups off (existing ones are deleted after 7 days)")
+					f.Bool("off", false, "Turn backups off (the existing ones can no longer be restored)")
 					confirmFlag(f, "With --on: accept the backup price")
 				},
 				Run: func(c *Ctx) error {
@@ -877,7 +889,7 @@ func appsVolumesCmd() *Command {
 					var rows [][]string
 					for _, b := range list(d) {
 						size := ""
-						if n, ok := num(b, "size_bytes"); ok {
+						if n, ok := num(b, "bytes"); ok {
 							size = bytesHuman(n)
 						}
 						rows = append(rows, []string{str(b, "id"), firstNonEmpty(str(b, "created_at"), str(b, "time")), size})

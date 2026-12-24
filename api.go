@@ -187,6 +187,14 @@ type Req struct {
 	Idempotent bool
 }
 
+// sameKeyHint names the Idempotency-Key a change was sent with (the CLI makes one up when none is given).
+func sameKeyHint(r Req) string {
+	if k := r.Headers["Idempotency-Key"]; k != "" {
+		return " If the command takes --idempotency-key, run it again with --idempotency-key " + k + " so it is not done twice."
+	}
+	return ""
+}
+
 // Resp is a decoded answer.
 type Resp struct {
 	Status int
@@ -250,13 +258,24 @@ func (c *Client) Do(r Req) (*Resp, error) {
 			if timedOut {
 				msg = fmt.Sprintf("%s did not answer in time (%s %s).", c.Product.Name, r.Method, r.Path)
 				if r.Method != "GET" {
-					msg += " It may still finish; check before trying again."
+					msg += " It may still finish; check before trying again." + sameKeyHint(r)
 				}
 			}
 			return nil, &APIError{Product: c.Product, Method: r.Method, Path: r.Path, Message: msg, Code: "network_error"}
 		}
-		raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+		raw, readErr := io.ReadAll(io.LimitReader(res.Body, 64<<20))
 		res.Body.Close()
+		if readErr != nil && res.StatusCode < 300 {
+			if canRetry && attempt < c.MaxRetries {
+				c.Sleep(time.Duration(500*(1<<attempt)) * time.Millisecond)
+				continue
+			}
+			msg := fmt.Sprintf("the answer from %s was cut off (%s %s); nothing was saved.", c.Product.Name, r.Method, r.Path)
+			if r.Method != "GET" {
+				msg = fmt.Sprintf("the answer from %s was cut off (%s %s); it may have been done: check before you try again.", c.Product.Name, r.Method, r.Path) + sameKeyHint(r)
+			}
+			return nil, &APIError{Product: c.Product, Method: r.Method, Path: r.Path, Message: msg, Code: "network_error"}
+		}
 		retryAfter, parseErr := strconv.Atoi(res.Header.Get("Retry-After"))
 		if parseErr != nil {
 			if when, err := http.ParseTime(res.Header.Get("Retry-After")); err == nil {
@@ -279,6 +298,9 @@ func (c *Client) Do(r Req) (*Resp, error) {
 			e := c.parseError(r, res.StatusCode, raw, retryAfter)
 			e.Message = scrub(e.Message, c.Token)
 			return nil, e
+		}
+		if res.StatusCode >= 300 || strings.HasPrefix(res.Header.Get("Content-Type"), "text/html") && r.Method == "GET" && !strings.Contains(r.Path, "/files") {
+			return nil, &APIError{Product: c.Product, Method: r.Method, Path: r.Path, Status: res.StatusCode, Message: fmt.Sprintf("%s answered with a web page or a redirect instead of data (%s %s, HTTP %d). Check the server address.", c.Product.Name, r.Method, r.Path, res.StatusCode), Code: "bad_response"}
 		}
 		out := &Resp{Status: res.StatusCode, Raw: raw}
 		if len(bytes.TrimSpace(raw)) > 0 {

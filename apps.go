@@ -21,7 +21,7 @@ func appsCmd() *Command {
 		Name: "apps", Aliases: []string{"app"}, Short: "Hostwolf Apps: app servers, VPS, apps, workers, jobs, databases, volumes and spend",
 		Long: `Talks to the Hostwolf Apps API (console.hostwolf.net) with your Apps API token.
 Apps, servers and databases can be named by uuid or by name.
-'hostwolf apps vps create' orders a VPS and pays it from account credit.
+'hostwolf apps vps create' orders a VPS (from account credit, or with a payment page).
 'hostwolf apps servers purchase' orders an app, database or storage server.
 'hostwolf apps servers create' only prints a checkout link and never buys.`,
 		Sub: []*Command{
@@ -515,7 +515,10 @@ App servers can also be made smaller, if the used disk fits the smaller size.`,
 					restarts := resizeRestarts(quote, mode)
 					if !c.Bool("confirm") {
 						if c.JSON {
-							return printJSON(c, quote)
+							if err := printJSON(c, quote); err != nil {
+								return err
+							}
+							return &ExitError{Code: exitConfirm, Msg: "Nothing was changed. Run the same command with --confirm to go ahead."}
 						}
 						c.Printf("Resize %s from %s to %s:\n", str(s, "name"), strings.ToUpper(str(quote, "from_size")), strings.ToUpper(str(quote, "to_size")))
 						kv(c, "  New hardware", hardwareText(field(quote, "hardware")), "  New price", money(quote, "monthly_price_new")+" a month", "  Now", money(quote, "monthly_price_old")+" a month",
@@ -619,7 +622,7 @@ snapshots are deleted after 7 days.`,
 							"  Size", strings.ToUpper(str(s, "size")), "  City", str(s, "city"), "  Price", money(s, "monthly_price")+" a month")
 						if c.Bool("at-period-end") {
 							c.Printf("It keeps running until the end of the billing period.\n")
-							c.Printf("A server paid by the hour from account credit has no period; delete it immediately instead.\n")
+							c.Printf("A server paid from account credit is billed per started hour and has no period; delete it immediately instead.\n")
 						}
 						if c.Bool("delete-databases") {
 							c.Printf("and the managed databases running on it.\n")
@@ -1974,9 +1977,10 @@ func appsDomainsCmd() *Command {
 				},
 			},
 			{
-				Name: "add", Short: "Add a domain to an app and print the DNS records to add", Args: "<app> <domain>", MinArgs: 2, MaxArgs: 2,
+				Name: "add", Short: "Add a domain to an app and print the DNS records to add; on the edge (billed) it needs --confirm", Args: "<app> <domain>", MinArgs: 2, MaxArgs: 2,
 				Flags: func(f *flagSet) {
 					f.Bool("no-edge", false, "Serve the domain directly from the server instead of through the Hostwolf edge (no edge caching or protection)")
+					confirmFlag(f, "Add the domain on the Hostwolf edge, which is billed monthly")
 				},
 				Run: addCustomDomain,
 			},
@@ -2007,8 +2011,9 @@ func appsDomainsCmd() *Command {
 				Run: purgeCustomDomain,
 			},
 			{
-				Name: "edge", Short: "Turn the Hostwolf edge on or off for a domain", Args: "<app> <domain> on|off", MinArgs: 3, MaxArgs: 3,
-				Run: setCustomDomainEdge,
+				Name: "edge", Short: "Turn the Hostwolf edge on (billed, needs --confirm) or off for a domain", Args: "<app> <domain> on|off", MinArgs: 3, MaxArgs: 3,
+				Flags: func(f *flagSet) { confirmFlag(f, "Turn the edge on, which is billed monthly") },
+				Run:   setCustomDomainEdge,
 			},
 		},
 	}
@@ -2137,6 +2142,24 @@ func printDNSRecords(c *Ctx, d any) {
 	}
 }
 
+// needEdgeConfirm asks before a domain goes on the edge, which starts monthly billing, and names the price from the public catalog.
+func needEdgeConfirm(c *Ctx, cl *Client, what string) error {
+	if c.Bool("confirm") {
+		return nil
+	}
+	price := "see https://app.hostwolf.net/pricing"
+	product := *cl.Product
+	product.Prefix = "/api/hostwolf"
+	public := *cl
+	public.Product, public.MaxRetries = &product, 0
+	if d, err := public.Get("/catalog", nil); err == nil {
+		if usd, ok := num(field(d, "addons"), "custom_domain_month"); ok && usd > 0 {
+			price = "$" + strconv.FormatFloat(usd, 'f', -1, 64) + " per domain a month, billed by the hour"
+		}
+	}
+	return needConfirm(c, what+" ("+price+"; example.com and www.example.com count as two domains; --no-edge or 'edge … off' costs nothing)")
+}
+
 func addCustomDomain(c *Ctx) error {
 	cl, a, err := customDomainApp(c)
 	if err != nil {
@@ -2145,6 +2168,11 @@ func addCustomDomain(c *Ctx) error {
 	host := domainHost(c.Arg(1))
 	if host == "" {
 		return usagef("name a domain, e.g. www.example.com")
+	}
+	if !c.Bool("no-edge") {
+		if err := needEdgeConfirm(c, cl, "add "+host+" on the Hostwolf edge"); err != nil {
+			return err
+		}
 	}
 	d, err := cl.Send("POST", customDomainsPath(a), map[string]any{"domain": host, "edge": !c.Bool("no-edge")})
 	if err != nil {
@@ -2343,6 +2371,11 @@ func setCustomDomainEdge(c *Ctx) error {
 		return err
 	}
 	host := domainHost(c.Arg(1))
+	if on {
+		if err := needEdgeConfirm(c, cl, "turn the Hostwolf edge on for "+host); err != nil {
+			return err
+		}
+	}
 	d, err := cl.Send("PATCH", customDomainsPath(a)+"/"+pe(host), map[string]any{"edge": on})
 	if err != nil {
 		return err
@@ -2432,7 +2465,7 @@ func appsAutoscalingCmd() *Command {
 			},
 			{
 				Name: "set", Short: "Change the policy (turning it on or raising the cap needs --confirm)", Args: "<app>", MinArgs: 1, MaxArgs: 1,
-				Long: `Fields you leave out keep their value. Autoscaled copies are billed by the hour at
+				Long: `Fields you leave out keep their value. Autoscaled copies are billed per started hour at
 the regular server price, up to the monthly cap, so turning autoscaling on or
 raising the cap shows the cap and needs --confirm.`,
 				Examples: []string{"hostwolf apps autoscaling set my-app --enable --min 1 --max 3 --cap 50 --confirm", "hostwolf apps autoscaling set my-app --disable"},
@@ -2530,7 +2563,7 @@ raising the cap shows the cap and needs --confirm.`,
 					}
 					raises := willBeOn && (!boolean(p, "enabled") || newCap > curCap)
 					if raises && !c.Bool("confirm") {
-						return &ExitError{Code: exitConfirm, Msg: fmt.Sprintf("Not done: with autoscaling on, extra copies are billed by the hour at the regular server price, up to $%.2f a month.\nRun the same command again with --confirm to go ahead.", newCap)}
+						return &ExitError{Code: exitConfirm, Msg: fmt.Sprintf("Not done: with autoscaling on, extra copies are billed per started hour at the regular server price, up to $%.2f a month.\nRun the same command again with --confirm to go ahead.", newCap)}
 					}
 					d, err := cl.Do(Req{Method: "PUT", Path: path, Body: body, Idempotent: true})
 					if err != nil {
